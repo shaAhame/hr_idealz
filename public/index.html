@@ -115,6 +115,15 @@ input[type=text]:focus { border-color:var(--sky); }
 .emp-n { font-size:12px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .emp-r { font-size:10px; color:var(--slate); }
 .dot { width:6px; height:6px; border-radius:50%; background:var(--green); flex-shrink:0; }
+.emp-net { font-family:'DM Mono',monospace; font-size:11px; color:var(--navy); white-space:nowrap; }
+
+/* warnings */
+.warn { display:none; background:#fffbeb; border:1.5px solid #fcd34d; border-radius:9px; padding:12px 14px; margin-top:14px; }
+.warn.on { display:block; }
+.warn h5 { font-size:12px; font-weight:600; color:#92400e; margin-bottom:6px; }
+.warn p.hint { font-size:10px; color:#92400e; margin-bottom:6px; }
+.warn ul { margin:0; padding-left:16px; max-height:180px; overflow-y:auto; }
+.warn li { font-size:11px; color:#78350f; margin-bottom:4px; line-height:1.35; }
 </style>
 </head>
 <body>
@@ -145,10 +154,10 @@ input[type=text]:focus { border-color:var(--sky); }
       <div class="card-body">
 
         <div class="zone" id="zone">
-          <input type="file" id="fi" accept=".xlsx,.xls">
+          <input type="file" id="fi" accept=".xlsx,.xlsm">
           <div class="zone-ico">📊</div>
           <div class="zone-lbl">Drop Payroll Excel here</div>
-          <div class="zone-hint">or click to browse · .xlsx / .xls</div>
+          <div class="zone-hint">or click to browse · .xlsx</div>
         </div>
 
         <div class="pill" id="pill">
@@ -166,7 +175,7 @@ input[type=text]:focus { border-color:var(--sky); }
         </div>
 
         <label class="lbl">Pay Period</label>
-        <input type="text" id="period" value="MAR 2026" placeholder="e.g. MAR 2026">
+        <input type="text" id="period" value="" placeholder="Auto-detected from sheet, e.g. NOV 2026">
 
         <button class="btn" id="btnGen" disabled>
           <span id="bico">⚡</span><span id="btxt">Generate &amp; Download All PDFs</span>
@@ -182,6 +191,12 @@ input[type=text]:focus { border-color:var(--sky); }
           <p id="okm">All payslips downloaded as a ZIP.</p>
         </div>
 
+        <div class="warn" id="warnBox">
+          <h5>⚠️ Please check these rows in the sheet</h5>
+          <p class="hint">Payslips will show the figures exactly as they are in the Excel file.</p>
+          <ul id="warnList"></ul>
+        </div>
+
         <div class="err" id="errBox">
           <p id="errMsg"></p>
         </div>
@@ -195,7 +210,7 @@ input[type=text]:focus { border-color:var(--sky); }
     <div class="stats">
       <div class="stat"><div class="skel" id="sk1"></div><div class="stat-n" id="sn1" style="display:none">0</div><div class="stat-lbl">Employees</div></div>
       <div class="stat"><div class="skel" id="sk2"></div><div class="stat-n" id="sn2" style="display:none">0</div><div class="stat-lbl">Departments</div></div>
-      <div class="stat"><div class="skel" id="sk3"></div><div class="stat-n" id="sn3" style="display:none">0</div><div class="stat-lbl">PDFs</div></div>
+      <div class="stat"><div class="skel" id="sk3"></div><div class="stat-n" id="sn3" style="display:none">0</div><div class="stat-lbl">Net Payroll (LKR)</div></div>
     </div>
 
     <div class="card">
@@ -229,6 +244,7 @@ setInterval(() => {
 // ── state ──────────────────────────────────────────────────────────────────
 let currentFile = null;
 let empNames    = [];
+let periodTouched = false;
 
 const $ = id => document.getElementById(id);
 
@@ -260,10 +276,13 @@ function clearFile() {
   $('lsub').textContent = 'Upload payroll to see employees';
   $('ok').classList.remove('on');
   $('errBox').classList.remove('on');
+  $('warnBox').classList.remove('on');
+  $('warnList').innerHTML = '';
   ['sn1','sn2','sn3'].forEach(id => $( id).style.display='none');
   ['sk1','sk2','sk3'].forEach(id => $(id).style.display='');
 }
 
+$('period').addEventListener('input', () => { periodTouched = true; });
 $('fi').addEventListener('change', e => { if(e.target.files[0]) setFile(e.target.files[0]); });
 $('px').addEventListener('click', clearFile);
 
@@ -289,10 +308,27 @@ async function fetchEmployees(file) {
     $('badge').classList.add('on');
     $('btnGen').disabled = false;
 
+    // pay period from the sheet title (e.g. "Payroll - November 2026")
+    if (data.period && (!periodTouched || !$('period').value.trim())) {
+      $('period').value = data.period;
+      periodTouched = false;
+    }
+
     // stats
     $('sn1').textContent = data.count;
-    $('sn2').textContent = Math.min(new Set(data.names.map(n=>n.split(' ')[0])).size, data.count);
-    $('sn3').textContent = data.count;
+    $('sn2').textContent = data.departments.length;
+    $('sn3').textContent = Math.round(data.total_net).toLocaleString('en-US');
+
+    // sheet consistency warnings
+    $('warnList').innerHTML = '';
+    if (data.warnings && data.warnings.length) {
+      data.warnings.forEach(w => {
+        const li = document.createElement('li'); li.textContent = w; $('warnList').appendChild(li);
+      });
+      $('warnBox').classList.add('on');
+    } else {
+      $('warnBox').classList.remove('on');
+    }
     ['sn1','sn2','sn3'].forEach(id => $(id).style.display='block');
     ['sk1','sk2','sk3'].forEach(id => $(id).style.display='none');
 
@@ -300,16 +336,23 @@ async function fetchEmployees(file) {
     $('lempty').style.display = 'none';
     $('lsub').textContent = `${data.count} employees found`;
     $('empList').innerHTML = '';
-    data.names.forEach(name => {
+    data.employees.forEach(emp => {
       const div = document.createElement('div');
       div.className = 'emp';
       div.innerHTML = `
-        <div class="av">${ini(name)}</div>
+        <div class="av"></div>
         <div class="emp-info">
-          <div class="emp-n">${name}</div>
-          <div class="emp-r">iDealz Lanka (Pvt) Ltd</div>
+          <div class="emp-n"></div>
+          <div class="emp-r"></div>
         </div>
+        <div class="emp-net"></div>
         <div class="dot"></div>`;
+      div.querySelector('.av').textContent    = ini(emp.name);
+      div.querySelector('.emp-n').textContent = emp.name;
+      div.querySelector('.emp-r').textContent =
+        [emp.designation, emp.department].filter(Boolean).join(' · ') || 'iDealz Lanka (Pvt) Ltd';
+      div.querySelector('.emp-net').textContent =
+        'LKR ' + emp.net_salary.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
       $('empList').appendChild(div);
     });
   } catch(e) {
@@ -321,7 +364,7 @@ async function fetchEmployees(file) {
 // ── generate ───────────────────────────────────────────────────────────────
 $('btnGen').addEventListener('click', async () => {
   if(!currentFile) return;
-  const period = $('period').value.trim() || 'MAR 2026';
+  const period = $('period').value.trim();
 
   $('btnGen').disabled = true;
   $('bico').textContent = '⏳';
@@ -345,8 +388,10 @@ $('btnGen').addEventListener('click', async () => {
     const blob = await res.blob();
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
+    const cd   = res.headers.get('Content-Disposition') || '';
+    const m    = cd.match(/filename="([^"]+)"/);
     a.href = url;
-    a.download = `iDealz_Payslips_${period.replace(/ /g,'_')}.zip`;
+    a.download = m ? m[1] : `iDealz_Payslips_${(period || 'PAYSLIP').replace(/ /g,'_')}.zip`;
     document.body.appendChild(a); a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
